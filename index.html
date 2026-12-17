@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>シャクールを叩け</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-user-drag:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;width:100%;height:100dvh;overflow:hidden;overscroll-behavior:none;background:#86c166;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
+body{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:8px;padding:calc(8px + env(safe-area-inset-top,0px)) max(8px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));touch-action:none}
+.hud,.board{width:min(720px,100%)}
+.hud{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:4px;padding:8px 10px;border-radius:12px;background:#467832;color:#fff;font:700 clamp(13px,3.6vw,19px)/1.2 -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;z-index:30}
+button{padding:6px 11px;border:0;border-radius:8px;background:#ffdc00;color:#222;font:700 clamp(13px,3.4vw,17px)/1.2 -apple-system,BlinkMacSystemFont,sans-serif;-webkit-appearance:none;appearance:none;touch-action:manipulation}
+button:disabled{opacity:.6}
+.board{position:relative;flex:0 0 auto;height:min(66.67dvh,calc(100dvh - 76px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));gap:clamp(6px,2vw,12px);padding:clamp(8px,2.2vw,14px);border-radius:16px;background:#6da850;isolation:isolate}
+.banner,.result{position:absolute;inset:0;display:none;place-items:center;background:rgba(0,0,0,.45);border-radius:16px;z-index:20}
+.banner{color:#ffdc00;font:900 clamp(48px,15vw,108px)/1 -apple-system,BlinkMacSystemFont,sans-serif;pointer-events:none}
+.show{display:grid}
+.card{width:min(290px,86%);padding:16px 18px;border-radius:14px;background:rgba(34,58,24,.96);border:2px solid #ffdc00;color:#fff;text-align:center;display:grid;gap:8px;font-weight:700}
+.row{display:flex;justify-content:space-between}
+.hole{position:relative;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;border-radius:12px;touch-action:none}
+.hole::before,.hole::after{content:"";position:absolute;left:10%;right:10%;bottom:4%;height:24%;border-radius:50%;background:#321e0f;pointer-events:none}
+.hole::after{left:8%;right:8%;bottom:0;height:13%;border-radius:50% 50% 0 0;background:#654321;z-index:3}
+.mole{position:absolute;left:9%;bottom:8%;width:82%;height:84%;background-repeat:no-repeat;background-position:bottom center;background-size:contain;transform:translate3d(0,105%,0);transition:transform 95ms cubic-bezier(.2,.9,.3,1);z-index:2;pointer-events:none}
+.up .mole{transform:translate3d(0,0,0)}
+.mark{position:absolute;inset:0;display:none;place-items:center;font:900 clamp(38px,11vw,68px)/1 -apple-system,BlinkMacSystemFont,sans-serif;z-index:4;pointer-events:none}
+.mark.show{display:grid}
+.hammer{position:fixed;left:0;top:0;width:64px;height:64px;pointer-events:none;z-index:99;transform:translate3d(-99px,-99px,0) rotate(25deg);transform-origin:70% 85%}
+.hammer::before,.hammer::after{content:"";position:absolute}
+.hammer::before{left:34px;top:24px;width:10px;height:40px;border-radius:4px;background:#dcb46e}
+.hammer::after{left:10px;top:8px;width:52px;height:24px;border-radius:6px;background:#e63232;border-inline:7px solid #ffdc00}
+@media(hover:hover)and(pointer:fine){body,button{cursor:none}}
+</style>
+</head>
+<body>
+<div class="hud">
+  <div>スコア:<span id="score">0</span></div>
+  <div>コンボ:<span id="combo">0</span></div>
+  <div>残り:<span id="time">120.0</span>秒</div>
+  <button id="startBtn">スタート</button>
+</div>
+<div class="board" id="board">
+  <div class="banner" id="banner"></div>
+  <div class="result" id="result">
+    <div class="card">
+      <div style="color:#ffdc00;font-size:24px">終了</div>
+      <div id="resScore" style="font-size:30px">0 点</div>
+      <div class="row"><span>敵(○)</span><span id="resEnemy" style="color:#ffdc00">0 回</span></div>
+      <div class="row"><span>味方(×)</span><span id="resAlly" style="color:#50b4ff">0 回</span></div>
+      <div class="row"><span>最大コンボ</span><span id="resMax">0</span></div>
+      <button id="retryBtn">もう一回</button>
+    </div>
+  </div>
+</div>
+<div class="hammer" id="hammer"></div>
+<script>
+const $ = id => document.getElementById(id), DUR = 120;
+const SRCS = Array.from({ length: 37 }, (_, i) => `ally${i + 1}.png`);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const cache = SRCS.map(s => { const i = new Image(); i.src = s; return i; });
+const ready = Promise.all(cache.map(i => i.decode ? i.decode().catch(() => {}) : Promise.resolve()));
+
+let st = {}, playing = false, endAt = 0, nextSpawn = 0, lastT = "", px = -99, py = -99, swing = 0, showUntil = 0, isTouch = false;
+const holes = Array.from({ length: 9 }, () => {
+  const el = document.createElement("div"), mole = document.createElement("div"), mark = document.createElement("div");
+  el.className = "hole"; mole.className = "mole"; mark.className = "mark";
+  mole.style.backgroundImage = `url("${SRCS[0]}")`;
+  el.append(mole, mark); $("board").append(el);
+  const h = { el, mole, src: SRCS[0], mark, on: false, hit: false, enemy: true, hideAt: 0, markAt: 0 };
+  el.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    px = e.clientX; py = e.clientY;
+    isTouch = e.pointerType !== "mouse";
+    swing = showUntil = performance.now() + 140;
+    hit(h);
+  }, { passive: false });
+  return h;
+});
+
+const hide = h => { h.on = h.hit = false; h.hideAt = 0; h.el.classList.remove("up"); };
+
+function hit(h) {
+  if (!playing || !h.on || h.hit) return;
+  const now = performance.now();
+  h.hit = true;
+  if (h.enemy) {
+    st.enemy++; st.max = Math.max(st.max, ++st.combo); st.score += 100 + (st.combo - 1) * 20;
+    h.mark.textContent = "○"; h.mark.style.color = "#ffdc00";
+  } else {
+    st.ally++; st.combo = 0; st.score -= 50;
+    h.mark.textContent = "×"; h.mark.style.color = "#50b4ff";
+  }
+  h.mark.classList.add("show");
+  h.markAt = now + 280;
+  h.hideAt = now + 160;
+  $("score").textContent = st.score;
+  $("combo").textContent = st.combo;
+}
+
+function tick(now) {
+  const visible = !isTouch || now < showUntil;
+  $("hammer").style.transform = visible
+    ? `translate3d(${px - 13}px,${py - 42}px,0) rotate(${now < swing ? -45 : 25}deg)`
+    : "translate3d(-99px,-99px,0)";
+  for (const h of holes) {
+    if (h.markAt && now >= h.markAt) { h.markAt = 0; h.mark.classList.remove("show"); }
+    if (h.on && now >= h.hideAt) hide(h);
+  }
+  if (playing) {
+    const left = Math.max(0, (endAt - now) / 1e3), t = left.toFixed(1);
+    if (t !== lastT) $("time").textContent = lastT = t;
+    const spd = 1 + ((DUR - left) / DUR) * 0.7;
+    if (now >= nextSpawn) {
+      const emp = holes.filter(h => !h.on);
+      if (emp.length) {
+        const h = emp[(Math.random() * emp.length) | 0];
+        h.enemy = Math.random() < .5;
+        const src = h.enemy ? SRCS[0] : SRCS[1 + ((Math.random() * (SRCS.length - 1)) | 0)];
+        if (h.src !== src) { h.src = src; h.mole.style.backgroundImage = `url("${src}")`; }
+        h.on = true; h.hit = false; h.hideAt = now + Math.max(520, 1020 / spd);
+        h.el.classList.add("up");
+      }
+      nextSpawn = now + Math.max(240, 560 / spd);
+    }
+    if (!left) finish();
+  }
+  requestAnimationFrame(tick);
+}
+
+async function finish() {
+  playing = false;
+  holes.forEach(hide);
+  $("startBtn").disabled = true; $("startBtn").textContent = "終了";
+  $("banner").textContent = "終了"; $("banner").classList.add("show");
+  await wait(800);
+  $("banner").classList.remove("show");
+  $("resScore").textContent = `${st.score} 点`;
+  $("resEnemy").textContent = `${st.enemy} 回`;
+  $("resAlly").textContent = `${st.ally} 回`;
+  $("resMax").textContent = st.max;
+  $("result").classList.add("show");
+  $("startBtn").disabled = false; $("startBtn").textContent = "もう一回";
+}
+
+async function start() {
+  st = { score: 0, combo: 0, max: 0, enemy: 0, ally: 0 };
+  holes.forEach(hide);
+  $("result").classList.remove("show");
+  $("score").textContent = $("combo").textContent = 0;
+  $("time").textContent = lastT = DUR.toFixed(1);
+  $("startBtn").disabled = true; $("startBtn").textContent = "準備中";
+  $("banner").classList.add("show");
+  const count = (async () => {
+    for (const label of ["3", "2", "1", "START!"]) {
+      $("banner").textContent = label;
+      await wait(label === "START!" ? 400 : 680);
+    }
+  })();
+  await Promise.all([ready, count]);
+  $("banner").classList.remove("show");
+  $("startBtn").textContent = "プレイ中";
+  playing = true;
+  nextSpawn = performance.now();
+  endAt = nextSpawn + DUR * 1e3;
+}
+
+$("startBtn").onclick = $("retryBtn").onclick = start;
+window.addEventListener("pointermove", e => { px = e.clientX; py = e.clientY; isTouch = e.pointerType !== "mouse"; });
+window.addEventListener("pointerdown", e => { px = e.clientX; py = e.clientY; isTouch = e.pointerType !== "mouse"; swing = showUntil = performance.now() + 140; });
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
